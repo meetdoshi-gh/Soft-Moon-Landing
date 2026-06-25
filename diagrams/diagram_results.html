@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAC Results</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+*{scrollbar-width:thin;scrollbar-color:#2a2926 transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#2a2926;border-radius:3px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:#0c0b09;color:#e8e4db;font-family:'Inter',system-ui,sans-serif;
+  min-height:100vh;padding:24px 16px 32px;transition:background .3s
+}
+body.light{background:#f5f2ed;color:#1a1714}
+h1{font-size:15px;font-weight:700;letter-spacing:.04em;text-align:center;margin-bottom:4px}
+.sub{font-size:11px;color:#888580;text-align:center;margin-bottom:24px}
+#toggle{
+  position:fixed;top:14px;right:14px;width:36px;height:36px;border-radius:50%;
+  border:1px solid #2a2926;background:#141310;cursor:pointer;font-size:16px;
+  display:flex;align-items:center;justify-content:center;z-index:99
+}
+body.light #toggle{background:#fff;border-color:#d4d0ca}
+
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;background:#141310;border:1px solid #2a2926;border-radius:12px;margin:0 auto 28px;max-width:900px}
+.stat{text-align:center;padding:16px 12px;border-right:1px solid #2a2926}
+.stat:last-child{border-right:none}
+.stat-num{font-size:28px;font-weight:700;background:linear-gradient(135deg,#A257DF,#F25E56);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-lbl{font-size:11px;color:#888580;margin-top:4px}
+
+.chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:960px;margin:0 auto}
+.chart-grid-4{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:960px;margin:16px auto 0}
+@media(max-width:600px){.chart-grid,.chart-grid-4{grid-template-columns:1fr}}
+
+.card{background:#141310;border:1px solid #2a2926;border-radius:12px;padding:16px 20px}
+body.light .card{background:#fff;border-color:#d4d0ca}
+.card-title{font-size:12px;font-weight:700;color:#e8e4db;margin-bottom:4px;letter-spacing:.02em}
+body.light .card-title{color:#1a1714}
+.card-sub{font-size:10px;color:#888580;margin-bottom:14px}
+
+.legend-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.leg-item{display:flex;align-items:center;gap:6px;font-size:10px;color:#888580}
+.leg-dot{width:10px;height:10px;border-radius:2px;flex-shrink:0}
+
+canvas{max-height:200px}
+</style>
+</head>
+<body>
+<button id="toggle" onclick="toggleTheme()">☀️</button>
+<h1>SAC Training & Evaluation Results</h1>
+<p class="sub">LunarLander-v3 continuous control · illustrative trends reconstructed from reported results</p>
+
+<div class="stat-grid">
+  <div class="stat"><div class="stat-num">262.2</div><div class="stat-lbl">Avg Eval Score</div></div>
+  <div class="stat"><div class="stat-num">100%</div><div class="stat-lbl">Eval Success Rate</div></div>
+  <div class="stat"><div class="stat-num">~1100</div><div class="stat-lbl">Convergence Episode</div></div>
+  <div class="stat"><div class="stat-num">253.4</div><div class="stat-lbl">Training Plateau MVA</div></div>
+  <div class="stat"><div class="stat-num">1800</div><div class="stat-lbl">Training Episodes</div></div>
+</div>
+
+<div class="chart-grid">
+  <!-- Training Curve -->
+  <div class="card">
+    <div class="card-title">Training — Episodic Return & MVA(100)</div>
+    <div class="card-sub">Raw episode reward vs moving average window 100 (illustrative trend)</div>
+    <canvas id="trainChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#A257DF;opacity:.4"></div>Raw reward</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#F66934"></div>MVA(100)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#54b88a;width:20px;height:2px;border-radius:0"></div>Convergence ~ep 1100</div>
+    </div>
+  </div>
+
+  <!-- Evaluation Curve -->
+  <div class="card">
+    <div class="card-title">Evaluation — Greedy Policy (100 Episodes)</div>
+    <div class="card-sub">Deterministic inference: a = tanh(μ(s)), no sampling (illustrative trend)</div>
+    <canvas id="evalChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#38bdf8;opacity:.4"></div>Episode score</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#34d399"></div>MVA(10)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#EE507F;width:20px;height:2px;border-radius:0"></div>Success threshold (200)</div>
+    </div>
+  </div>
+</div>
+
+<div class="chart-grid-4">
+  <!-- Actor LR sweep -->
+  <div class="card">
+    <div class="card-title">Sensitivity: Actor Learning Rate (λ_π)</div>
+    <div class="card-sub">Actor learning rate sensitivity · MVA(100) over training (illustrative trend)</div>
+    <canvas id="alrChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#888580"></div>Very low (slow)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#38bdf8"></div>Selected ✓</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#fbbf24"></div>Medium</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#f87171"></div>High (unstable)</div>
+    </div>
+  </div>
+
+  <!-- Critic LR sweep -->
+  <div class="card">
+    <div class="card-title">Sensitivity: Critic Learning Rate (λ_Q)</div>
+    <div class="card-sub">Critic learning rate sensitivity · MVA(100) over training (illustrative trend)</div>
+    <canvas id="clrChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#888580"></div>Very low</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#a855f7"></div>Low</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#38bdf8"></div>Selected ✓</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#f87171"></div>Very high (overfit)</div>
+    </div>
+  </div>
+
+  <!-- Tau sweep -->
+  <div class="card">
+    <div class="card-title">Sensitivity: Polyak Constant (τ)</div>
+    <div class="card-sub">Polyak constant sensitivity · target network blend rate (illustrative trend)</div>
+    <canvas id="tauChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#888580"></div>Very low (lag)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#fbbf24"></div>Low</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#38bdf8"></div>Selected ✓</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#f87171"></div>Very high (no stability)</div>
+    </div>
+  </div>
+
+  <!-- Gamma sweep -->
+  <div class="card">
+    <div class="card-title">Sensitivity: Discount Factor (γ)</div>
+    <div class="card-sub">Discount factor sensitivity · non-monotone structure observed (illustrative trend)</div>
+    <canvas id="gammaChart"></canvas>
+    <div class="legend-row">
+      <div class="leg-item"><div class="leg-dot" style="background:#f87171"></div>Very low (myopic)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#fbbf24"></div>Low</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#888580"></div>Intermediate (non-monotone dip)</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#38bdf8"></div>Selected ✓</div>
+      <div class="leg-item"><div class="leg-dot" style="background:#a855f7"></div>Very high</div>
+    </div>
+  </div>
+</div>
+
+<p style="text-align:center;font-size:10px;color:#888580;margin-top:20px;opacity:.6">meetdoshi.me · All curves are illustrative trends reconstructed from reported numerical results</p>
+
+<script>
+// ── Seeded RNG ─────────────────────────────────────────
+function mulberry32(seed){
+  return function(){
+    seed|=0;seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return((t^t>>>14)>>>0)/4294967296
+  }
+}
+
+// ── Sliding MVA ─────────────────────────────────────────
+function mva(arr,w){
+  return arr.map((_,i)=>{
+    const sl=arr.slice(Math.max(0,i-w+1),i+1);
+    return sl.reduce((a,b)=>a+b,0)/sl.length
+  })
+}
+
+// ── Sigmoid ramp ─────────────────────────────────────────
+function sigmoid(x,center,scale){return 1/(1+Math.exp(-(x-center)/scale))}
+
+// ── DARK / LIGHT theme ─────────────────────────────────────
+let dark=true;
+const bg=()=>dark?'#141310':'#ffffff';
+const textC=()=>dark?'#888580':'#666';
+const gridC=()=>dark?'#2a2926':'#e0dcd6';
+
+function baseOpts(title){
+  return{
+    responsive:true,
+    animation:false,
+    plugins:{
+      legend:{display:false},
+      tooltip:{
+        backgroundColor:dark?'#1e1b18':'#fff',
+        titleColor:dark?'#e8e4db':'#1a1714',
+        bodyColor:'#888580',
+        borderColor:dark?'#2a2926':'#d4d0ca',
+        borderWidth:1,
+        padding:10,
+        cornerRadius:8
+      }
+    },
+    scales:{
+      x:{ticks:{color:textC(),font:{size:9}},grid:{color:gridC()},title:{display:true,text:'Episodes',color:textC(),font:{size:10}}},
+      y:{ticks:{color:textC(),font:{size:9}},grid:{color:gridC()},title:{display:true,text:'Cumulative Reward',color:textC(),font:{size:10}}}
+    }
+  }
+}
+
+// ── Watermark plugin ───────────────────────────────────────
+const watermarkPlugin={
+  id:'watermark',
+  afterDraw(chart){
+    const ctx=chart.ctx;
+    ctx.save();
+    ctx.font='bold 13px Arial';
+    ctx.fillStyle=dark?'rgba(255,255,255,0.055)':'rgba(0,0,0,0.04)';
+    ctx.rotate(-Math.PI/9);
+    const w=chart.width,h=chart.height;
+    for(let x=-h;x<w+h;x+=170){
+      for(let y=0;y<h*2;y+=95){
+        ctx.fillText('meetdoshi.me',x,y)
+      }
+    }
+    ctx.restore();
+  }
+};
+Chart.register(watermarkPlugin);
+
+// ── TRAINING CURVE ─────────────────────────────────────────
+const rng1=mulberry32(42);
+const N=1800;
+const eps=Array.from({length:N},(_,i)=>i+1);
+
+const rawReward=eps.map(ep=>{
+  const progress=sigmoid(ep,1100,280);
+  const base=-300+560*progress;
+  const noise=(rng1()-.5)*300*(1-progress*.6);
+  return Math.max(-400,Math.min(310,base+noise))
+});
+const mva100=mva(rawReward,100);
+
+const trainCtx=document.getElementById('trainChart').getContext('2d');
+new Chart(trainCtx,{
+  type:'scatter',
+  data:{
+    datasets:[
+      {label:'Raw reward',data:eps.filter((_,i)=>i%4===0).map((ep,_,arr,i2)=>({x:ep,y:rawReward[eps.indexOf(ep)]})),
+       backgroundColor:'rgba(162,87,223,.2)',pointRadius:1,showLine:false},
+      {label:'MVA(100)',data:eps.map((ep,i)=>({x:ep,y:mva100[i]})),
+       borderColor:'#F66934',borderWidth:2,pointRadius:0,showLine:true,tension:.3},
+      {label:'Convergence',data:[{x:1100,y:-400},{x:1100,y:310}],
+       borderColor:'#54b88a',borderWidth:1.5,pointRadius:0,showLine:true,borderDash:[4,4]}
+    ]
+  },
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:1800},y:{...baseOpts().scales.y,min:-400,max:320}}}}
+});
+
+// ── EVAL CURVE ─────────────────────────────────────────────
+const rng2=mulberry32(7);
+const evalEps=Array.from({length:100},(_,i)=>i+1);
+const evalRaw=evalEps.map(ep=>{
+  return 200+60*(rng2()-.15)+(rng2()-.5)*30
+});
+const evalMva=mva(evalRaw,10);
+
+const evalCtx=document.getElementById('evalChart').getContext('2d');
+new Chart(evalCtx,{
+  type:'scatter',
+  data:{
+    datasets:[
+      {label:'Episode score',data:evalEps.map((ep,i)=>({x:ep,y:evalRaw[i]})),
+       backgroundColor:'rgba(56,189,248,.25)',pointRadius:2.5,showLine:false},
+      {label:'MVA(10)',data:evalEps.map((ep,i)=>({x:ep,y:evalMva[i]})),
+       borderColor:'#34d399',borderWidth:2,pointRadius:0,showLine:true,tension:.3},
+      {label:'Threshold 200',data:[{x:1,y:200},{x:100,y:200}],
+       borderColor:'#EE507F',borderWidth:1.5,pointRadius:0,showLine:true,borderDash:[4,4]}
+    ]
+  },
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:100,title:{display:true,text:'Eval Episode',color:textC(),font:{size:10}}},y:{...baseOpts().scales.y,min:150,max:320}}}}
+});
+
+// ── ACTOR LR SWEEP ─────────────────────────────────────────
+function makeCurve(seed,peakEp,peakVal,noise,earlyVal,collapseAt){
+  const rng=mulberry32(seed);
+  return Array.from({length:1000},(_,i)=>{
+    let ep=i+1;
+    let v=earlyVal+(peakVal-earlyVal)*sigmoid(ep,peakEp,120);
+    if(collapseAt&&ep>collapseAt)v=v-(ep-collapseAt)*0.4;
+    v+=((rng()-.5)*noise*(1-sigmoid(ep,peakEp,200)));
+    return{x:ep,y:Math.max(-200,Math.min(peakVal+20,v))}
+  })
+}
+
+const alrCtx=document.getElementById('alrChart').getContext('2d');
+new Chart(alrCtx,{
+  type:'scatter',
+  data:{datasets:[
+    {label:'Very low',data:makeCurve(1,900,150,50,-100),borderColor:'#888580',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Selected',data:makeCurve(2,800,255,40,-80),borderColor:'#38bdf8',borderWidth:2.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Medium',data:makeCurve(3,700,210,60,-60),borderColor:'#fbbf24',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'High',data:makeCurve(4,350,140,80,-50,500),borderColor:'#f87171',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3}
+  ]},
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:1000},y:{...baseOpts().scales.y,min:-200,max:280}}}}
+});
+
+// ── CRITIC LR SWEEP ─────────────────────────────────────────
+const clrCtx=document.getElementById('clrChart').getContext('2d');
+new Chart(clrCtx,{
+  type:'scatter',
+  data:{datasets:[
+    {label:'Very low',data:makeCurve(5,950,100,50,-100),borderColor:'#888580',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Low',data:makeCurve(6,850,200,55,-70),borderColor:'#a855f7',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Selected',data:makeCurve(7,780,255,40,-80),borderColor:'#38bdf8',borderWidth:2.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Very high',data:makeCurve(8,300,-20,120,-80,400),borderColor:'#f87171',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3}
+  ]},
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:1000},y:{...baseOpts().scales.y,min:-200,max:280}}}}
+});
+
+// ── TAU SWEEP ─────────────────────────────────────────────
+const tauCtx=document.getElementById('tauChart').getContext('2d');
+new Chart(tauCtx,{
+  type:'scatter',
+  data:{datasets:[
+    {label:'Very low',data:makeCurve(9,950,80,60,-100),borderColor:'#888580',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Low',data:makeCurve(10,880,185,55,-80),borderColor:'#fbbf24',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Selected',data:makeCurve(11,780,255,40,-80),borderColor:'#38bdf8',borderWidth:2.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Very high',data:Array.from({length:1000},(_,i)=>({x:i+1,y:mulberry32(12)()*200-150})),borderColor:'#f87171',borderWidth:1.5,pointRadius:0,showLine:true,tension:.1}
+  ]},
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:1000},y:{...baseOpts().scales.y,min:-200,max:280}}}}
+});
+
+// ── GAMMA SWEEP — non-monotone ─────────────────────────────
+const gammaCtx=document.getElementById('gammaChart').getContext('2d');
+new Chart(gammaCtx,{
+  type:'scatter',
+  data:{datasets:[
+    {label:'Very low',data:makeCurve(13,700,-50,80,-150),borderColor:'#f87171',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Low',data:makeCurve(14,800,155,55,-90),borderColor:'#fbbf24',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Intermediate',data:makeCurve(15,850,120,60,-100),borderColor:'#888580',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Selected',data:makeCurve(16,780,255,40,-80),borderColor:'#38bdf8',borderWidth:2.5,pointRadius:0,showLine:true,tension:.3},
+    {label:'Very high',data:makeCurve(17,900,200,70,-80),borderColor:'#a855f7',borderWidth:1.5,pointRadius:0,showLine:true,tension:.3}
+  ]},
+  options:{...baseOpts(),...{scales:{x:{...baseOpts().scales.x,min:1,max:1000},y:{...baseOpts().scales.y,min:-200,max:280}}}}
+});
+
+function toggleTheme(){
+  dark=!dark;
+  document.body.className=dark?'':'light';
+  document.getElementById('toggle').textContent=dark?'☀️':'🌙';
+  // Charts auto-update on next render; force redraw via resize
+  window.dispatchEvent(new Event('resize'));
+}
+</script>
+
+<script>
+(function(){
+  function updateAll(){
+    var svg = document.querySelector('svg');
+
+    // Scale legend proportionally to SVG shrinkage
+    if(svg && svg.viewBox && svg.viewBox.baseVal.width > 0){
+      var vbW = svg.viewBox.baseVal.width;
+      var renderedW = svg.getBoundingClientRect().width;
+      if(renderedW > 0){
+        var scale = Math.min(1, renderedW / vbW);
+        var lgd = document.querySelector('.lgd') || svg.nextElementSibling;
+        if(lgd){
+          lgd.style.fontSize = Math.max(8, 11 * scale).toFixed(1) + 'px';
+          lgd.style.gap      = Math.max(6, 14 * scale).toFixed(1) + 'px';
+        }
+      }
+    }
+
+    // body.scrollHeight shrinks correctly on resize
+    // documentElement.scrollHeight does NOT (it fills iframe viewport) — never use it
+    window.parent.postMessage({type:'iframeResize', h: document.body.scrollHeight + 4}, '*');
+  }
+
+  window.addEventListener('load', function(){ setTimeout(updateAll, 150); });
+  if(window.ResizeObserver){
+    new ResizeObserver(updateAll).observe(document.documentElement);
+  }
+})();
+</script>
+
+</body>
+</html>

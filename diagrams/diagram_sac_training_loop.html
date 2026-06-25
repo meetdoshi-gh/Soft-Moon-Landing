@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAC Training Loop</title>
+<style>
+*{scrollbar-width:thin;scrollbar-color:#2a2926 transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#2a2926;border-radius:3px}
+*{box-sizing:border-box;margin:0;padding:0}
+/* FIX: use block layout, not flex, so SVG scales properly centered */
+body{background:#0c0b09;color:#e8e4db;font-family:'Inter',system-ui,sans-serif;min-height:100vh;padding:24px 16px 32px}
+body.light{background:#f5f2ed;color:#1a1714}
+h1{font-size:15px;font-weight:700;letter-spacing:.04em;text-align:center;margin-bottom:4px}
+body.light h1{color:#1a1714}
+.sub{font-size:11px;color:#888580;text-align:center;margin-bottom:20px}
+#toggle{position:fixed;top:14px;right:14px;width:36px;height:36px;border-radius:50%;border:1px solid #2a2926;background:#141310;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;z-index:99}
+body.light #toggle{background:#fff;border-color:#d4d0ca}
+/* Centering: standard block with max-width and auto margin */
+.wrap{width:100%;max-width:1060px;margin:0 auto}
+svg{width:100%;height:auto;display:block}
+.lbl{font-size:10px;fill:#888580}
+</style>
+</head>
+<body>
+<button id="toggle" onclick="toggleTheme()">☀️</button>
+<div class="wrap">
+  <h1>SAC Training Loop — Update Ordering & Data Flow</h1>
+  <p class="sub">Non-obvious coupling: α update precedes critics; critics precede actor; target networks update last</p>
+
+<!--
+NODE BOUNDING BOXES:
+  Phase bars:    x=[20,1020]  (full width)
+  INIT:          x=[20,200]   y=[54,118]
+  COLLECT:       x=[20,200]   y=[136,200]
+  SAMPLE:        x=[20,200]   y=[244,314]
+  ALPHA:         x=[240,410]  y=[244,314]
+  CRITIC:        x=[450,630]  y=[244,314]
+  ACTOR:         x=[680,860]  y=[244,314]
+  TARGET:        x=[680,860]  y=[370,440]
+  EVALUATE:      x=[20,200]   y=[370,440]
+  CALLOUT:       x=[240,700]  y=[332,372]
+
+ARROWS VERIFIED:
+  1. INIT→COLLECT: x=110, y=118→136. Clear.
+  2. COLLECT→SAMPLE: x=110, y=200→244. Clear.
+  3. SAMPLE→ALPHA: y=279, x=200→240. Clear.
+  4. ALPHA→CRITIC: y=279, x=410→450. Clear.
+  5. CRITIC→ACTOR: y=279, x=630→680. Clear.
+  6. ACTOR→TARGET: x=770, y=314→370. Clear.
+  7. TARGET loop back: down y=440→490, left x=30→860, up x=30 y=370→490, right x=30→20 enters EVALUATE.
+     FULL VERIFICATION: y=490 below EVALUATE bottom(440). x=30 vert from y=370→490 left of SAMPLE(x=20-200)... 
+     Actually x=30 is INSIDE SAMPLE/COLLECT/INIT column. Route loop to LEFT of all left-column boxes.
+     Use x=10 (just outside left boxes starting at x=20). Down y=440→495, left x=10→860, up x=10 y=405→495.
+     x=10 is to the left of all left-column nodes (x starts at 20). Clear.
+  8. SAMPLE→EVALUATE: x=110, y=314→370. This is same column, simple vertical. Clear.
+  9. Collect→store (label only, implicit).
+-->
+
+<svg viewBox="0 0 1040 520" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="ah"   markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#666"   stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-y" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#facc15" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-o" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#f97316" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-g" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#34d399" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-p" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#a855f7" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-pk" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#f472b6" stroke-width="1.2" fill="none"/></marker>
+</defs>
+
+<!-- ═══ PHASE 1 BAR (full width) ═══ -->
+<rect x="20" y="18" width="1000" height="24" rx="6" fill="#141310" stroke="#2a2926"/>
+<text style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;fill:#888580;dominant-baseline:middle" x="32" y="30">Phase 1 — Environment Interaction</text>
+
+<!-- INITIALIZE  x=[20,200] y=[54,118] -->
+<g data-tip="Initialization&#10;Actor params φ&#10;Critic params θ¹, θ²&#10;Target params: θ̃¹←θ¹, θ̃²←θ²&#10;Replay buffer 𝒟=∅&#10;log α=0 (α=1)">
+  <rect x="20" y="54" width="180" height="64" rx="8" fill="#141310" stroke="#2a2926" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#e8e4db;text-anchor:middle" x="110" y="78">Initialize</text>
+  <text style="font-size:9px;fill:#888580;text-anchor:middle" x="110" y="96">φ, θ¹,θ², θ̃¹←θ¹, θ̃²←θ²</text>
+  <text style="font-size:9px;fill:#888580;text-anchor:middle" x="110" y="110">𝒟=∅, α=1</text>
+</g>
+
+<!-- COLLECT  x=[20,200] y=[136,200] -->
+<g data-tip="Data collection warmup&#10;Random actions until |𝒟|≥N (samples per epoch)&#10;Store (s,a,r,s',done) in 𝒟">
+  <rect x="20" y="136" width="180" height="64" rx="8" fill="#0d2137" stroke="#38bdf8" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#7dd3fc;text-anchor:middle" x="110" y="160">Collect</text>
+  <text style="font-size:9px;fill:#7dd3fc;text-anchor:middle" x="110" y="178">random a_t until |𝒟|=N</text>
+  <text style="font-size:9px;fill:#7dd3fc;text-anchor:middle" x="110" y="192">store (s,a,r,s',done)</text>
+</g>
+
+<!-- ═══ PHASE 2 BAR (full width) ═══ -->
+<rect x="20" y="218" width="1000" height="24" rx="6" fill="#141310" stroke="#2a2926"/>
+<text style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;fill:#888580;dominant-baseline:middle" x="32" y="230">Phase 2 — Training Epoch (per epoch)</text>
+
+<!-- SAMPLE BATCH  x=[20,200] y=[244,314] -->
+<g data-tip="Sample mini-batch&#10;𝒰(𝒟): random mini-batch&#10;Random sampling breaks temporal correlation&#10;Each transition may be reused many times">
+  <rect x="20" y="244" width="180" height="70" rx="8" fill="#1a1a0a" stroke="#facc15" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#fde68a;text-anchor:middle" x="110" y="269">Sample Batch</text>
+  <text style="font-size:9px;fill:#fde68a;text-anchor:middle" x="110" y="287">𝒰(𝒟), random batch</text>
+  <text style="font-size:9px;fill:#fde68a;text-anchor:middle" x="110" y="301">random transitions</text>
+</g>
+
+<!-- ALPHA UPDATE  x=[240,410] y=[244,314] -->
+<g data-tip="Step ① — α Update (FIRST)&#10;Compute log π(â|s) from current actor&#10;L(α)=−𝔼[α(ℋ̄+log π)]&#10;log α ← log α − λ_π ∇L(α)&#10;α = exp(log α)&#10;Must run BEFORE critics: α enters the TD target">
+  <rect x="240" y="244" width="170" height="70" rx="8" fill="#1a120a" stroke="#f97316" stroke-width="2"/>
+  <text style="font-size:13px;font-weight:700;fill:#fdba74;text-anchor:middle" x="325" y="265">① α Update</text>
+  <text style="font-size:9px;fill:#fdba74;text-anchor:middle" x="325" y="283">L(α)=−𝔼[α(ℋ̄+log π)]</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="325" y="299">λ_π (actor LR)</text>
+</g>
+
+<!-- CRITIC UPDATE  x=[450,630] y=[244,314] -->
+<g data-tip="Step ② — Critic Update (SECOND)&#10;TD target = r+γ[min(Q̃₁,Q̃₂)−α·log π]&#10;L_Q = 𝔼[½(Q−target)²] smooth L1&#10;Update θ¹,θ² with gradient clipping&#10;λ_Q chosen via ablation study">
+  <rect x="450" y="244" width="180" height="70" rx="8" fill="#0d1f1a" stroke="#34d399" stroke-width="2"/>
+  <text style="font-size:13px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="540" y="265">② Critic Update</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="540" y="283">smooth L1 · λ_Q (critic LR)</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="540" y="299">gradient clipping applied</text>
+</g>
+
+<!-- ACTOR UPDATE  x=[680,860] y=[244,314] -->
+<g data-tip="Step ③ — Actor Update (THIRD)&#10;Resample â from current π(·|s;φ) — fresh sample!&#10;L_π(φ)=𝔼[α·log π − min Q(s,â)]&#10;Update φ with grad clip&#10;λ_π (same as α update — intentional coupling)">
+  <rect x="680" y="244" width="180" height="70" rx="8" fill="#1a0d2e" stroke="#a855f7" stroke-width="2"/>
+  <text style="font-size:13px;font-weight:700;fill:#d8b4fe;text-anchor:middle" x="770" y="265">③ Actor Update</text>
+  <text style="font-size:9px;fill:#d8b4fe;text-anchor:middle" x="770" y="283">L_π=𝔼[α·log π − min Q]</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="770" y="299">λ_π (actor LR)</text>
+</g>
+
+<!-- ORDER CALLOUT  x=[240,700] y=[332,372] -->
+<rect x="240" y="332" width="460" height="50" rx="6" fill="#141310" stroke="#2a2926"/>
+<text style="font-size:10px;font-weight:600;fill:#e8e4db;dominant-baseline:middle" x="256" y="349">Why this order:</text>
+<text style="font-size:9px;fill:#888580" x="256" y="365">α updates first → its value enters TD target that critics train on.</text>
+<text style="font-size:9px;fill:#888580" x="256" y="377">Critics update before actor → actor loss uses fresh Q-estimates.</text>
+
+<!-- TARGET UPDATE  x=[680,860] y=[370,440] -->
+<g data-tip="Step ④ — Soft Target Update (LAST)&#10;θ̃ⁱ ← τθⁱ + (1−τ)θ̃ⁱ  i=1,2&#10;τ chosen via ablation study&#10;Applied AFTER critic update&#10;Stable targets for next batch">
+  <rect x="680" y="370" width="180" height="70" rx="8" fill="#1a0d18" stroke="#f472b6" stroke-width="2"/>
+  <text style="font-size:13px;font-weight:700;fill:#fbcfe8;text-anchor:middle" x="770" y="394">④ Target Update</text>
+  <text style="font-size:9px;fill:#fbcfe8;text-anchor:middle" x="770" y="412">θ̃ⁱ←τθⁱ+(1−τ)θ̃ⁱ</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="770" y="428">τ (Polyak constant)</text>
+</g>
+
+<!-- ═══ PHASE 3 BAR ═══ -->
+<rect x="20" y="456" width="1000" height="24" rx="6" fill="#141310" stroke="#2a2926"/>
+<text style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;fill:#888580;dominant-baseline:middle" x="32" y="468">Phase 3 — Evaluation (after training)</text>
+
+<!-- EVALUATE  x=[20,200] y=[370,440] -->
+<g data-tip="Greedy evaluation&#10;a = tanh(μ(s)) — deterministic mean&#10;No sampling, no entropy support&#10;100 episodes · avg score ≈ 262.2&#10;100% success rate (all ≥200)">
+  <rect x="20" y="370" width="180" height="70" rx="8" fill="#0d1f1a" stroke="#34d399" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="110" y="394">Evaluate</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="110" y="412">a = tanh(μ(s))  greedy</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="110" y="426">100 eps · avg 262.2</text>
+</g>
+
+<!-- ══════════ ARROWS ══════════ -->
+
+<!-- 1. INIT → COLLECT  vert x=110, y=118→136 -->
+<path d="M110,118 L110,136" stroke="#888" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<!-- 2. COLLECT → SAMPLE  vert x=110, y=200→244 -->
+<path d="M110,200 L110,244" stroke="#888" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<!-- 3. SAMPLE → ALPHA  horiz y=279, x=200→240 — label "batch" -->
+<path d="M200,279 L240,279" stroke="#facc15" stroke-width="1.5" fill="none" marker-end="url(#ah-y)"/>
+<text style="font-size:9px;fill:#888;text-anchor:middle" x="220" y="272">batch</text>
+
+<!-- 4. ALPHA → CRITIC  horiz y=279, x=410→450 — label "α value" -->
+<path d="M410,279 L450,279" stroke="#f97316" stroke-width="1.5" fill="none" marker-end="url(#ah-o)"/>
+<text style="font-size:9px;fill:#888;text-anchor:middle" x="430" y="272">α</text>
+
+<!-- 5. CRITIC → ACTOR  horiz y=279, x=630→680 — label "min Q" -->
+<path d="M630,279 L680,279" stroke="#34d399" stroke-width="1.5" fill="none" marker-end="url(#ah-g)"/>
+<text style="font-size:9px;fill:#888;text-anchor:middle" x="655" y="272">min Q</text>
+
+<!-- 6. ACTOR → TARGET  vert x=770, y=314→370 — label "done" -->
+<path d="M770,314 L770,370" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#ah-p)"/>
+<text style="font-size:9px;fill:#888" x="775" y="345">done</text>
+
+<!-- 7. TARGET loop → next epoch → SAMPLE
+     Route: down from TARGET bottom (770,440) → y=490 → left to x=10 → up to y=279 → right to SAMPLE left (20,279).
+     x=10: to the LEFT of all left-column boxes (which start at x=20). Verified clear throughout.
+     The horizontal at y=490 is below EVALUATE bottom (y=440) and within viewBox (height=520). -->
+<path d="M770,440 L770,490 L10,490 L10,279 L20,279"
+      stroke="#f472b6" stroke-width="1.3" stroke-dasharray="5 3" fill="none" marker-end="url(#ah-pk)"/>
+<text style="font-size:9px;fill:#888;text-anchor:middle" x="400" y="483">next epoch</text>
+
+<!-- 8. SAMPLE → EVALUATE  vert x=110, y=314→370 -->
+<path d="M110,314 L110,370" stroke="#888" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<text style="font-size:9px;fill:#888580;opacity:.4;text-anchor:end" x="1020" y="510">meetdoshi.me</text>
+</svg>
+</div>
+
+<div id="tp" style="position:fixed;display:none;background:#141310;border:1px solid #2a2926;border-radius:8px;padding:10px 14px;font-size:12px;color:#b8b4aa;max-width:280px;pointer-events:none;line-height:1.6;z-index:200;white-space:pre-line"></div>
+<script>
+let dark=true;
+function toggleTheme(){dark=!dark;document.body.className=dark?'':'light';document.getElementById('toggle').textContent=dark?'☀️':'🌙';}
+const tp=document.getElementById('tp');
+document.querySelectorAll('[data-tip]').forEach(el=>{
+  el.style.cursor='pointer';
+  el.addEventListener('mousemove',e=>{
+    tp.style.display='block';tp.textContent=el.dataset.tip;
+    let x=e.clientX+14,y=e.clientY+14;
+    if(x+300>window.innerWidth)x=e.clientX-310;
+    if(y+200>window.innerHeight)y=e.clientY-210;
+    tp.style.left=x+'px';tp.style.top=y+'px';
+  });
+  el.addEventListener('mouseleave',()=>tp.style.display='none');
+});
+</script>
+
+<script>
+(function(){
+  function updateAll(){
+    var svg = document.querySelector('svg');
+
+    // Scale legend proportionally to SVG shrinkage
+    if(svg && svg.viewBox && svg.viewBox.baseVal.width > 0){
+      var vbW = svg.viewBox.baseVal.width;
+      var renderedW = svg.getBoundingClientRect().width;
+      if(renderedW > 0){
+        var scale = Math.min(1, renderedW / vbW);
+        var lgd = document.querySelector('.lgd') || svg.nextElementSibling;
+        if(lgd){
+          lgd.style.fontSize = Math.max(8, 11 * scale).toFixed(1) + 'px';
+          lgd.style.gap      = Math.max(6, 14 * scale).toFixed(1) + 'px';
+        }
+      }
+    }
+
+    // body.scrollHeight shrinks correctly on resize
+    // documentElement.scrollHeight does NOT (it fills iframe viewport) — never use it
+    window.parent.postMessage({type:'iframeResize', h: document.body.scrollHeight + 4}, '*');
+  }
+
+  window.addEventListener('load', function(){ setTimeout(updateAll, 150); });
+  if(window.ResizeObserver){
+    new ResizeObserver(updateAll).observe(document.documentElement);
+  }
+})();
+</script>
+
+</body>
+</html>

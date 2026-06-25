@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAC Actor — Squashed Gaussian Policy</title>
+<style>
+*{scrollbar-width:thin;scrollbar-color:#2a2926 transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#2a2926;border-radius:3px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0c0b09;color:#e8e4db;font-family:'Inter',system-ui,sans-serif;min-height:100vh;padding:24px 16px 32px}
+body.light{background:#f5f2ed;color:#1a1714}
+h1{font-size:15px;font-weight:700;letter-spacing:.04em;text-align:center;margin-bottom:4px}
+body.light h1{color:#1a1714}
+.sub{font-size:11px;color:#888580;text-align:center;margin-bottom:20px}
+#toggle{position:fixed;top:14px;right:14px;width:36px;height:36px;border-radius:50%;border:1px solid #2a2926;background:#141310;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;z-index:99}
+body.light #toggle{background:#fff;border-color:#d4d0ca}
+.wrap{width:100%;max-width:1060px;margin:0 auto}
+svg{width:100%;height:auto;display:block}
+.lbl{font-size:10px;fill:#888580}
+body.light .lbl{fill:#666}
+</style>
+</head>
+<body>
+<button id="toggle" onclick="toggleTheme()">☀️</button>
+<div class="wrap">
+  <h1>Actor — Squashed Gaussian Policy with Reparameterization</h1>
+  <p class="sub">From state observation to bounded action — and the log-probability correction that makes entropy auto-tuning self-consistent</p>
+
+<!--
+NODE BOUNDING BOXES:
+  STATE:     x=[50,150]    y=[80,140]
+  BACKBONE:  x=[200,330]   y=[55,170]
+  MEANHEAD:  x=[395,515]   y=[55,110]
+  LOGSTDH:   x=[395,515]   y=[120,175]
+  NOISE:     x=[395,515]   y=[210,265]
+  REPARAM:   x=[580,700]   y=[80,145]
+  TANH:      x=[765,885]   y=[80,145]
+  ACTION:    x=[950,1030]  y=[80,145]
+  GLOGPROB:  x=[580,710]   y=[285,350]
+  JACOBIAN:  x=[765,905]   y=[285,360]
+  LOGPROB:   x=[950,1030]  y=[285,360]
+
+SAFE CHANNELS:
+  Between MEANHEAD right(515) and REPARAM left(580): x=[515,580] — "mid-gap"
+  Between LOGSTDH right(515) and JACOBIAN left(765): y=[175,210] — "noise gap"
+  Between REPARAM bottom(145) and GLOGPROB top(285): y=[145,285] at x=[580,710]
+  Right of LOGSTDH/MEANHEAD at x=550: in mid-gap. Clear.
+-->
+
+<svg viewBox="0 0 1060 430" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="ah"   markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#888"   stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-p" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#a855f7" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-g" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#34d399" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-y" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#facc15" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-r" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#f87171" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-b" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#60a5fa" stroke-width="1.2" fill="none"/></marker>
+  <filter id="gp"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="gg"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+
+<!-- Lane divider -->
+<line x1="40" y1="258" x2="1040" y2="258" stroke="#2a2926" stroke-width="1" stroke-dasharray="4 4"/>
+<text style="font-size:9px;fill:#2a2926;letter-spacing:.08em;text-transform:uppercase" x="42" y="248">action path</text>
+<text style="font-size:9px;fill:#2a2926;letter-spacing:.08em;text-transform:uppercase" x="42" y="278">log-prob path</text>
+
+<!-- STATE INPUT  x=[50,150] y=[80,140] -->
+<g data-tip="State observation&#10;s ∈ ℝ⁸&#10;[x,y,ẋ,ẏ,θ,θ̇,leg_L,leg_R]">
+  <rect x="50" y="80" width="100" height="60" rx="8" fill="#0d2137" stroke="#38bdf8" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#7dd3fc;text-anchor:middle" x="100" y="107">State s</text>
+  <text style="font-size:9px;fill:#7dd3fc;text-anchor:middle" x="100" y="125">ℝ⁸</text>
+</g>
+
+<!-- BACKBONE  x=[200,330] y=[55,170] -->
+<g filter="url(#gp)" data-tip="Shared backbone&#10;Linear(input→h) + ReLU&#10;Linear(h→h) + ReLU&#10;Shared weights for both heads">
+  <rect x="200" y="55" width="130" height="115" rx="10" fill="#1a0d2e" stroke="#a855f7" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#d8b4fe;text-anchor:middle" x="265" y="86">Backbone</text>
+  <text style="font-size:9px;fill:#c4b5fd;text-anchor:middle" x="265" y="104">Linear(8→h)</text>
+  <text style="font-size:9px;fill:#c4b5fd;text-anchor:middle" x="265" y="118">ReLU</text>
+  <text style="font-size:9px;fill:#c4b5fd;text-anchor:middle" x="265" y="132">Linear(h→h)</text>
+  <text style="font-size:9px;fill:#c4b5fd;text-anchor:middle" x="265" y="146">ReLU</text>
+</g>
+
+<!-- MEAN HEAD  x=[395,515] y=[55,110] -->
+<g data-tip="Mean head&#10;Linear(h→action_dim)&#10;μ(s) ∈ ℝ² — one per action dim">
+  <rect x="395" y="55" width="120" height="55" rx="8" fill="#1a0d2e" stroke="#818cf8" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#a5b4fc;text-anchor:middle" x="455" y="79">Mean Head</text>
+  <text style="font-size:9px;fill:#a5b4fc;text-anchor:middle" x="455" y="98">μ(s) ∈ ℝ²</text>
+</g>
+
+<!-- LOG-STD HEAD  x=[395,515] y=[120,175] -->
+<g data-tip="Log-std head&#10;Linear(h→action_dim)&#10;log σ(s) clamped to a numerically safe range&#10;Prevents extreme variance during early training">
+  <rect x="395" y="120" width="120" height="55" rx="8" fill="#1a0d2e" stroke="#818cf8" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#a5b4fc;text-anchor:middle" x="455" y="144">Log-Std Head</text>
+  <text style="font-size:9px;fill:#a5b4fc;text-anchor:middle" x="455" y="163">log σ(s) ∈ ℝ²</text>
+</g>
+
+<!-- NOISE  x=[395,515] y=[210,265]  — dashed border, independent sample -->
+<g data-tip="Independent noise sample&#10;ε ∼ N(0, I)&#10;Sampled BEFORE forward pass&#10;No gradient flows through ε&#10;This IS the reparameterization trick">
+  <rect x="395" y="210" width="120" height="55" rx="8" fill="#111" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text style="font-size:12px;font-weight:700;fill:#fde68a;text-anchor:middle" x="455" y="233">Noise</text>
+  <text style="font-size:9px;fill:#fde68a;text-anchor:middle" x="455" y="253">ε ∼ N(0, I)</text>
+</g>
+
+<!-- REPARAM  x=[580,700] y=[80,145] -->
+<g data-tip="Reparameterization&#10;u = μ(s) + σ(s) ⊙ ε&#10;Gradients flow through μ and σ&#10;ε has no gradient (sampled externally)">
+  <rect x="580" y="80" width="120" height="65" rx="8" fill="#1a1206" stroke="#f59e0b" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#fcd34d;text-anchor:middle" x="640" y="106">Reparam</text>
+  <text style="font-size:9px;fill:#fcd34d;text-anchor:middle" x="640" y="122">u = μ + σ ⊙ ε</text>
+  <text style="font-size:9px;fill:#fcd34d;text-anchor:middle" x="640" y="136">u ∈ ℝ²</text>
+</g>
+
+<!-- TANH  x=[765,885] y=[80,145] -->
+<g data-tip="Tanh squashing&#10;π(a|s) = tanh(u)&#10;Bounds actions to (−1, 1)&#10;Bijective → exact log-prob via Jacobian">
+  <rect x="765" y="80" width="120" height="65" rx="8" fill="#1a0d0d" stroke="#f87171" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#fca5a5;text-anchor:middle" x="825" y="106">Tanh Squash</text>
+  <text style="font-size:9px;fill:#fca5a5;text-anchor:middle" x="825" y="122">tanh(u) ∈ (−1,1)</text>
+  <text style="font-size:9px;fill:#fca5a5;text-anchor:middle" x="825" y="136">per dim</text>
+</g>
+
+<!-- ACTION OUTPUT  x=[950,1030] y=[80,145] -->
+<g data-tip="Final bounded action&#10;a = rescale(tanh(u), bounds)&#10;main ∈ [−1,1], lateral ∈ [−1,1]">
+  <rect x="950" y="80" width="80" height="65" rx="8" fill="#0d1f1a" stroke="#34d399" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="990" y="107">Action a</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="990" y="124">ℝ²</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="990" y="138">[−1,1]²</text>
+</g>
+
+<!-- GAUSSIAN LOG-PROB  x=[580,710] y=[285,350] -->
+<g data-tip="Gaussian log-probability&#10;log N(u | μ, σ)&#10;Computed from pre-squash sample u">
+  <rect x="580" y="285" width="130" height="65" rx="8" fill="#0f1525" stroke="#60a5fa" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#93c5fd;text-anchor:middle" x="645" y="312">Gaussian</text>
+  <text style="font-size:12px;font-weight:700;fill:#93c5fd;text-anchor:middle" x="645" y="326">Log-Prob</text>
+  <text style="font-size:9px;fill:#93c5fd;text-anchor:middle" x="645" y="344">log N(u | μ, σ)</text>
+</g>
+
+<!-- JACOBIAN CORRECTION  x=[765,905] y=[285,360] -->
+<g filter="url(#gg)" data-tip="Jacobian correction for tanh&#10;−Σᵢ log(1 − tanh²(uᵢ) + 1e-6)&#10;ε inside log prevents NaN at |tanh|→1&#10;Without this, entropy estimates wrong">
+  <rect x="765" y="285" width="140" height="75" rx="8" fill="#0d1f1a" stroke="#34d399" stroke-width="2"/>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="835" y="312">Jacobian</text>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="835" y="326">Correction</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="835" y="348">−Σ log(1−tanh²(u)+ε)</text>
+</g>
+
+<!-- LOG-PROB OUTPUT  x=[950,1030] y=[285,360] -->
+<g data-tip="Corrected log π(a|s)&#10;= log N(u|μ,σ) − Σ log(1−tanh²(u))&#10;Used in: actor loss, α update, TD target">
+  <rect x="950" y="285" width="80" height="75" rx="8" fill="#0f1525" stroke="#60a5fa" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#93c5fd;text-anchor:middle" x="990" y="313">log π</text>
+  <text style="font-size:9px;fill:#93c5fd;text-anchor:middle" x="990" y="330">(a|s)</text>
+  <text style="font-size:9px;fill:#93c5fd;text-anchor:middle" x="990" y="347">corrected</text>
+</g>
+
+<!-- ══════ ARROWS: ACTION PATH (upper lane) ══════ -->
+
+<!-- STATE → BACKBONE -->
+<path d="M150,110 L200,110" stroke="#888" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<!-- BACKBONE → MEAN HEAD  from right at y=90 -->
+<path d="M330,90 L395,82" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#ah-p)"/>
+<text class="lbl" x="338" y="82">μ(s)</text>
+
+<!-- BACKBONE → LOG-STD HEAD  from right at y=148 -->
+<path d="M330,148 L395,148" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#ah-p)"/>
+<text class="lbl" x="338" y="162">log σ(s)</text>
+
+<!-- MEAN HEAD → REPARAM  right at y=82 from x=515→580 -->
+<path d="M515,82 L580,100" stroke="#f59e0b" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<!-- LOG-STD HEAD → REPARAM  right-then-up from x=515,y=148 to x=580,y=118 -->
+<path d="M515,148 L547,148 L547,118 L580,118" stroke="#f59e0b" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+
+<!-- NOISE → REPARAM  FIXED: right at y=237 from x=515→550, up at x=550 from y=112→237, right at y=112 from x=550→580
+     x=550 is in mid-gap [515,580]. y=112 is inside REPARAM y=[80,145].
+     Vertical at x=550 from y=112→237: right of MEANHEAD(515) and LOGSTDH(515), left of REPARAM(580). Clear. -->
+<path d="M515,237 L550,237 L550,112 L580,112" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 3" fill="none" marker-end="url(#ah-y)"/>
+<text style="font-size:9px;fill:#facc15" x="554" y="180">ε (no grad)</text>
+
+<!-- REPARAM → TANH -->
+<path d="M700,112 L765,112" stroke="#f87171" stroke-width="1.5" fill="none" marker-end="url(#ah-r)"/>
+<text class="lbl" x="706" y="106">u (raw)</text>
+
+<!-- TANH → ACTION -->
+<path d="M885,112 L950,112" stroke="#34d399" stroke-width="1.5" fill="none" marker-end="url(#ah-g)"/>
+<text class="lbl" x="892" y="106">tanh(u)</text>
+
+<!-- ══════ ARROWS: LOG-PROB PATH (lower lane) ══════ -->
+
+<!-- u (pre-squash) feeds GAUSSIAN LOG-PROB
+     Down from REPARAM bottom-center (640,145) → (640,285). 
+     x=640 vert from y=145→285: in REPARAM/GLOGPROB column. Gap clear. -->
+<path d="M640,145 L640,285" stroke="#888" stroke-width="1.3" stroke-dasharray="3 3" fill="none" marker-end="url(#ah)"/>
+<text style="font-size:9px;fill:#555" x="645" y="218">u (pre-squash)</text>
+
+<!-- μ,σ feed GAUSSIAN LOG-PROB
+     From LOGSTDH right (515,148) → right to x=530, down to y=315 → right to GLOGPROB left (580,315).
+     x=530 vert from y=148→315: in mid-gap [515,580]. Clear. -->
+<path d="M515,148 L530,148 L530,315 L580,315" stroke="#888" stroke-width="1.2" stroke-dasharray="3 3" fill="none" marker-end="url(#ah)"/>
+
+<!-- u also feeds JACOBIAN CORRECTION
+     Down from TANH center-bottom (825,145) → (835,285). 
+     x=835 vert in JACOBIAN column. Clear. -->
+<path d="M825,145 L835,285" stroke="#888" stroke-width="1.3" stroke-dasharray="3 3" fill="none" marker-end="url(#ah)"/>
+<text style="font-size:9px;fill:#555" x="840" y="220">u (for tanh²)</text>
+
+<!-- GAUSSIAN LOG-PROB → JACOBIAN  (additive sum)
+     Right at y=322 from x=710→765. -->
+<path d="M710,322 L765,322" stroke="#60a5fa" stroke-width="1.5" fill="none" marker-end="url(#ah-b)"/>
+<text style="font-size:9px;fill:#555;text-anchor:middle" x="737" y="314">+</text>
+
+<!-- JACOBIAN → LOG-PROB OUTPUT -->
+<path d="M905,322 L950,322" stroke="#34d399" stroke-width="1.5" fill="none" marker-end="url(#ah-g)"/>
+
+<!-- ══════ CALLOUT BAR ══════ -->
+<rect x="40" y="388" width="980" height="32" rx="6" fill="#141310" stroke="#2a2926"/>
+<text style="font-size:11px;fill:#888580;dominant-baseline:middle" x="58" y="404">Key: ε has no gradient — sampled before the forward pass. Only μ(s) and σ(s) carry gradients, making Q(s, tanh(μ+σ⊙ε)) differentiable w.r.t. actor params φ.</text>
+
+<text style="font-size:9px;fill:#888580;opacity:.4;text-anchor:end" x="1040" y="420">meetdoshi.me</text>
+</svg>
+</div>
+
+<div id="tp" style="position:fixed;display:none;background:#141310;border:1px solid #2a2926;border-radius:8px;padding:10px 14px;font-size:12px;color:#b8b4aa;max-width:260px;pointer-events:none;line-height:1.6;z-index:200;white-space:pre-line"></div>
+<script>
+let dark=true;
+function toggleTheme(){dark=!dark;document.body.className=dark?'':'light';document.getElementById('toggle').textContent=dark?'☀️':'🌙';}
+const tp=document.getElementById('tp');
+document.querySelectorAll('[data-tip]').forEach(el=>{
+  el.style.cursor='pointer';
+  el.addEventListener('mousemove',e=>{
+    tp.style.display='block';tp.textContent=el.dataset.tip;
+    let x=e.clientX+14,y=e.clientY+14;
+    if(x+280>window.innerWidth)x=e.clientX-290;
+    if(y+150>window.innerHeight)y=e.clientY-160;
+    tp.style.left=x+'px';tp.style.top=y+'px';
+  });
+  el.addEventListener('mouseleave',()=>tp.style.display='none');
+});
+</script>
+
+<script>
+(function(){
+  function updateAll(){
+    var svg = document.querySelector('svg');
+
+    // Scale legend proportionally to SVG shrinkage
+    if(svg && svg.viewBox && svg.viewBox.baseVal.width > 0){
+      var vbW = svg.viewBox.baseVal.width;
+      var renderedW = svg.getBoundingClientRect().width;
+      if(renderedW > 0){
+        var scale = Math.min(1, renderedW / vbW);
+        var lgd = document.querySelector('.lgd') || svg.nextElementSibling;
+        if(lgd){
+          lgd.style.fontSize = Math.max(8, 11 * scale).toFixed(1) + 'px';
+          lgd.style.gap      = Math.max(6, 14 * scale).toFixed(1) + 'px';
+        }
+      }
+    }
+
+    // body.scrollHeight shrinks correctly on resize
+    // documentElement.scrollHeight does NOT (it fills iframe viewport) — never use it
+    window.parent.postMessage({type:'iframeResize', h: document.body.scrollHeight + 4}, '*');
+  }
+
+  window.addEventListener('load', function(){ setTimeout(updateAll, 150); });
+  if(window.ResizeObserver){
+    new ResizeObserver(updateAll).observe(document.documentElement);
+  }
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAC System Architecture</title>
+<style>
+*{scrollbar-width:thin;scrollbar-color:#2a2926 transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#2a2926;border-radius:3px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0c0b09;color:#e8e4db;font-family:'Inter',system-ui,sans-serif;min-height:100vh;padding:24px 16px 32px}
+body.light{background:#f5f2ed;color:#1a1714}
+h1{font-size:15px;font-weight:700;letter-spacing:.04em;text-align:center;margin-bottom:4px}
+body.light h1{color:#1a1714}
+.sub{font-size:11px;color:#888580;text-align:center;margin-bottom:20px}
+#toggle{position:fixed;top:14px;right:14px;width:36px;height:36px;border-radius:50%;border:1px solid #2a2926;background:#141310;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;z-index:99}
+body.light #toggle{background:#fff;border-color:#d4d0ca}
+.wrap{width:100%;max-width:1100px;margin:0 auto}
+svg{width:100%;height:auto;display:block}
+.lbl{font-size:10px;fill:#888580}
+body.light .lbl{fill:#666}
+</style>
+</head>
+<body>
+<button id="toggle" onclick="toggleTheme()">☀️</button>
+<div class="wrap">
+  <h1>Soft Actor-Critic — System Architecture</h1>
+  <p class="sub">End-to-end pipeline: environment interaction · replay buffer · actor · dual critics · entropy controller</p>
+
+<svg viewBox="0 0 1060 510" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="ah"   markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#666"   stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-p" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#a855f7" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-g" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#34d399" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-y" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#facc15" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-o" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#f97316" stroke-width="1.2" fill="none"/></marker>
+  <marker id="ah-pk" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" stroke="#f472b6" stroke-width="1.2" fill="none"/></marker>
+  <filter id="gp"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+
+<!-- ══════════════ NODES ══════════════
+  ENV:      x=[20,140]   y=[200,270]
+  ALPHA:    x=[240,395]  y=[35,105]
+  ACTOR:    x=[240,395]  y=[175,265]
+  BUFFER:   x=[20,165]   y=[355,425]
+  CRITIC1:  x=[490,635]  y=[110,180]
+  CRITIC2:  x=[490,635]  y=[240,310]
+  TARGETS:  x=[720,875]  y=[165,255]
+  TDTGT:    x=[490,660]  y=[380,445]
+-->
+
+<!-- ENV -->
+<g data-tip="LunarLander-v3&#10;8-dim state · 2-dim continuous action&#10;Box2D physics · seed 42">
+  <rect x="20" y="200" width="120" height="70" rx="10" fill="#0d2137" stroke="#38bdf8" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#7dd3fc;text-anchor:middle" x="80" y="228">Environment</text>
+  <text style="font-size:9px;fill:#7dd3fc;text-anchor:middle" x="80" y="244">LunarLander-v3</text>
+  <text style="font-size:9px;fill:#4a9ab5;text-anchor:middle" x="80" y="258">s∈ℝ⁸  a∈ℝ²</text>
+</g>
+
+<!-- ALPHA -->
+<g data-tip="Entropy Coefficient α&#10;L(α)=−𝔼[α(ℋ̄+log π)]&#10;ℋ̄=−dim(𝒜) per SAC paper">
+  <rect x="240" y="35" width="155" height="70" rx="10" fill="#1a120a" stroke="#f97316" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#fdba74;text-anchor:middle" x="318" y="63">α Controller</text>
+  <text style="font-size:9px;fill:#fdba74;text-anchor:middle" x="318" y="80">auto-entropy tuning</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="318" y="96">ℋ̄=−dim(𝒜)</text>
+</g>
+
+<!-- ACTOR (glow) -->
+<g filter="url(#gp)" data-tip="Actor — PolicyNet&#10;fully connected hidden layers, ReLU&#10;μ(s), log σ(s) dual heads&#10;reparam trick + tanh squash">
+  <rect x="240" y="175" width="155" height="90" rx="10" fill="#1a0d2e" stroke="#a855f7" stroke-width="2"/>
+  <text style="font-size:12px;font-weight:700;fill:#d8b4fe;text-anchor:middle" x="318" y="205">Actor</text>
+  <text style="font-size:9px;fill:#c4b5fd;text-anchor:middle" x="318" y="222">PolicyNet (MLP)</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="318" y="238">μ(s) · log σ(s)</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="318" y="252">tanh squash + reparam</text>
+</g>
+
+<!-- BUFFER -->
+<g data-tip="Experience Replay Buffer&#10;Fixed-capacity circular buffer&#10;Uniform random mini-batch sampling">
+  <rect x="20" y="355" width="145" height="70" rx="10" fill="#1a1a0a" stroke="#facc15" stroke-width="1.5"/>
+  <text style="font-size:12px;font-weight:700;fill:#fde68a;text-anchor:middle" x="93" y="383">Replay Buffer</text>
+  <text style="font-size:9px;fill:#fde68a;text-anchor:middle" x="93" y="399">𝒟: fixed capacity</text>
+  <text style="font-size:9px;fill:#888;text-anchor:middle" x="93" y="413">uniform random sampling</text>
+</g>
+
+<!-- CRITIC 1 -->
+<g data-tip="Critic 1 — QvalueNet&#10;fully connected hidden layers · input: concat(s,a)&#10;Q₁(s,a) → scalar&#10;Loss: smooth L1 vs target_SAC">
+  <rect x="490" y="110" width="145" height="70" rx="10" fill="#0d1f1a" stroke="#34d399" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="563" y="141">Critic 1</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="563" y="158">QvalueNet (MLP)</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="563" y="172">Q₁(s,a) → ℝ</text>
+</g>
+
+<!-- CRITIC 2 -->
+<g data-tip="Critic 2 — QvalueNet&#10;fully connected hidden layers · input: concat(s,a)&#10;Q₂(s,a) → scalar&#10;Clipped Double Q: min(Q₁,Q₂)">
+  <rect x="490" y="240" width="145" height="70" rx="10" fill="#0d1f1a" stroke="#34d399" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#6ee7b7;text-anchor:middle" x="563" y="271">Critic 2</text>
+  <text style="font-size:9px;fill:#6ee7b7;text-anchor:middle" x="563" y="288">QvalueNet (MLP)</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="563" y="302">Q₂(s,a) → ℝ</text>
+</g>
+
+<!-- TARGETS -->
+<g data-tip="Soft Target Critics Q̃₁, Q̃₂&#10;θ̃ⁱ ← τθⁱ + (1−τ)θ̃ⁱ&#10;τ chosen via ablation study&#10;Stabilizes bootstrap targets">
+  <rect x="720" y="165" width="155" height="90" rx="10" fill="#1a0d18" stroke="#f472b6" stroke-width="1.8"/>
+  <text style="font-size:12px;font-weight:700;fill:#fbcfe8;text-anchor:middle" x="798" y="197">Target Networks</text>
+  <text style="font-size:9px;fill:#fbcfe8;text-anchor:middle" x="798" y="214">Q̃₁, Q̃₂</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="798" y="230">Polyak averaging</text>
+  <text style="font-size:9px;fill:#aaa;text-anchor:middle" x="798" y="244">θ̃←τθ+(1−τ)θ̃</text>
+</g>
+
+<!-- TD TARGET (dashed) -->
+<g data-tip="TD Target&#10;r + γ[min(Q̃₁,Q̃₂) − α·log π]&#10;γ · terminal masking applied">
+  <rect x="490" y="380" width="170" height="65" rx="10" fill="#111" stroke="#555" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text style="font-size:11px;font-weight:700;fill:#aaa;text-anchor:middle" x="575" y="407">TD Target</text>
+  <text style="font-size:9px;fill:#666;text-anchor:middle" x="575" y="423">r+γ[min(Q̃₁,Q̃₂)−α·log π]</text>
+  <text style="font-size:9px;fill:#666;text-anchor:middle" x="575" y="437">γ (chosen via ablation)</text>
+</g>
+
+<!-- ══════════════ ARROWS ══════════════ -->
+
+<!-- 1. ENV → ACTOR  state at y=215 (upper half) -->
+<path d="M140,215 L240,215" stroke="#38bdf8" stroke-width="1.5" fill="none" marker-end="url(#ah)"/>
+<text style="font-size:9px;fill:#38bdf8;text-anchor:middle" x="190" y="210">s_t</text>
+
+<!-- 2. ACTOR → ENV  action at y=248 (lower half, parallel below arrow 1) -->
+<path d="M240,248 L140,248" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#ah-p)"/>
+<text style="font-size:9px;fill:#a855f7;text-anchor:middle" x="190" y="262">a_t</text>
+
+<!-- 3. ENV → BUFFER  store transition
+     Vert x=80 from y=270→355. x=80 within col x=[20,165]. Clear. -->
+<path d="M80,270 L80,355" stroke="#facc15" stroke-width="1.3" stroke-dasharray="4 3" fill="none" marker-end="url(#ah-y)"/>
+<text style="font-size:9px;fill:#888" x="85" y="317">(s,a,r,s')</text>
+
+<!-- 4. ACTOR → ALPHA  log π upward
+     Vert x=318 from y=175→105. Within col x=[240,395]. Clear. -->
+<path d="M318,175 L318,105" stroke="#f97316" stroke-width="1.3" fill="none" marker-end="url(#ah-o)"/>
+<text style="font-size:9px;fill:#f97316" x="322" y="143">log π</text>
+
+<!-- 5. ACTOR → CRITIC1  â, log π
+     Right y=205 x=395→440, up x=440 y=205→145, right y=145 x=440→490.
+     x=440 in gap [395,490]. Verified clear. -->
+<path d="M395,205 L440,205 L440,145 L490,145" stroke="#a855f7" stroke-width="1.5" fill="none" marker-end="url(#ah-p)"/>
+<text style="font-size:9px;fill:#a855f7" x="445" y="175">â</text>
+
+<!-- 6. ACTOR → CRITIC2  â, log π
+     Right y=232 x=395→440, down x=440 y=232→270, right y=270 x=440→490.
+     x=440 in gap. Verified clear. -->
+<path d="M395,232 L440,232 L440,270 L490,270" stroke="#a855f7" stroke-width="1.4" fill="none" marker-end="url(#ah-p)"/>
+
+<!-- 7. BUFFER → ACTOR  batch for actor update
+     Right y=400 x=165→318, up x=318 y=265→400.
+     y=400 horizontal at x=[165,318]: below ACTOR bottom(265), inside BUFFER zone(355-425)
+     only at x=[20,165], so at x>165 it's in clear space. VERIFIED.
+     x=318 vert from y=265→400: right of BUFFER(x=165), left of CRITIC(x=490). Clear. -->
+<path d="M165,400 L318,400 L318,265" stroke="#facc15" stroke-width="1.5" fill="none" marker-end="url(#ah-y)"/>
+<text style="font-size:9px;fill:#facc15;text-anchor:middle" x="240" y="395">batch</text>
+
+<!-- 8. BUFFER → CRITICS  mini-batch for critic training
+     Right y=372 x=165→455, up x=455 y=145→372.
+     y=372 horiz: buffer only at x=[20,165]; at x>165 and y=372 all clear.
+     x=455 vert in gap [395,490]. Clear. -->
+<path d="M165,372 L455,372 L455,145 L490,145" stroke="#facc15" stroke-width="1.3" stroke-dasharray="5 3" fill="none" marker-end="url(#ah-y)"/>
+<!-- Branch to Critic2 from x=455 vertical at y=275 -->
+<path d="M455,275 L490,275" stroke="#facc15" stroke-width="1.3" stroke-dasharray="5 3" fill="none" marker-end="url(#ah-y)"/>
+<text style="font-size:9px;fill:#888" x="290" y="368">mini-batch</text>
+
+<!-- 9. CRITIC1 → TARGETS  Polyak update
+     Right y=148 x=635→677, down x=677 y=148→200, right y=200 x=677→720.
+     x=677 in right-gap [635,720]. Clear. -->
+<path d="M635,148 L677,148 L677,200 L720,200" stroke="#f472b6" stroke-width="1.5" fill="none" marker-end="url(#ah-pk)"/>
+<text style="font-size:9px;fill:#f472b6;text-anchor:middle" x="677" y="140">Polyak</text>
+
+<!-- 10. CRITIC2 → TARGETS  Polyak update
+      Right y=272 x=635→677, up x=677 y=220→272, right y=220 x=677→720.
+      x=677 in right-gap. Clear. -->
+<path d="M635,272 L677,272 L677,220 L720,220" stroke="#f472b6" stroke-width="1.4" fill="none" marker-end="url(#ah-pk)"/>
+
+<!-- 11. TARGETS → TD TARGET
+      Down x=798 y=255→368, left y=368 x=660→798, down x=660 y=368→380.
+      y=368: between CRITIC2 bottom(310) and TDTGT top(380). Clear.
+      x=660 is right edge of TDTGT, enters from top-right corner. -->
+<path d="M798,255 L798,368 L660,368 L660,380" stroke="#f472b6" stroke-width="1.3" stroke-dasharray="4 3" fill="none" marker-end="url(#ah-pk)"/>
+<text style="font-size:9px;fill:#888;text-anchor:middle" x="730" y="362">Q̃ values</text>
+
+<!-- 12. ALPHA → TD TARGET  α for target computation
+      Right y=70 x=395→455, down x=455 y=70→413, right y=413 x=455→490.
+      x=455 vert in mid-gap [395,490]. Verified clear throughout. -->
+<path d="M395,70 L455,70 L455,413 L490,413" stroke="#f97316" stroke-width="1.3" fill="none" marker-end="url(#ah-o)"/>
+<text style="font-size:9px;fill:#f97316" x="459" y="64">α</text>
+
+<!-- 13. TD TARGET → CRITICS  target_SAC for critic loss
+      Up x=575 y=310→380. Gap between CRITIC2 bottom(310) and TDTGT top(380). Clear. -->
+<path d="M575,380 L575,310" stroke="#34d399" stroke-width="1.5" fill="none" marker-end="url(#ah-g)"/>
+<text style="font-size:9px;fill:#34d399" x="580" y="348">target_SAC</text>
+
+<!-- 14. CRITICS → ACTOR  min Q via top rail
+      Up x=563 y=110→15, left y=15 x=200→563, down x=200 y=15→222, right y=222 x=200→240.
+      y=15: above ALPHA top(35). x=200: in gap between ENV right(140) and ACTOR left(240).
+      At x=200 y=[15,222]: ENV at x=[20,140] → x=200 is RIGHT of env. ACTOR at x=[240] → x=200 is LEFT of actor. Clear. -->
+<path d="M563,110 L563,15 L200,15 L200,222 L240,222" stroke="#34d399" stroke-width="1.5" stroke-dasharray="6 3" fill="none" marker-end="url(#ah-g)"/>
+<text style="font-size:9px;fill:#34d399;text-anchor:middle" x="380" y="11">min Q (actor gradient)</text>
+
+<!-- ══════════════ LEGEND ══════════════ -->
+<g transform="translate(20,468)">
+  <rect x="0"   y="0" width="14" height="12" rx="3" fill="#0d2137" stroke="#38bdf8"  stroke-width="1.2"/><text class="lbl" x="18"  y="10">Environment</text>
+  <rect x="115" y="0" width="14" height="12" rx="3" fill="#1a1a0a" stroke="#facc15"  stroke-width="1.2"/><text class="lbl" x="133" y="10">Replay Buffer</text>
+  <rect x="250" y="0" width="14" height="12" rx="3" fill="#1a0d2e" stroke="#a855f7"  stroke-width="1.2"/><text class="lbl" x="268" y="10">Actor</text>
+  <rect x="325" y="0" width="14" height="12" rx="3" fill="#0d1f1a" stroke="#34d399"  stroke-width="1.2"/><text class="lbl" x="343" y="10">Critics</text>
+  <rect x="405" y="0" width="14" height="12" rx="3" fill="#1a0d18" stroke="#f472b6"  stroke-width="1.2"/><text class="lbl" x="423" y="10">Target Networks</text>
+  <rect x="565" y="0" width="14" height="12" rx="3" fill="#1a120a" stroke="#f97316"  stroke-width="1.2"/><text class="lbl" x="583" y="10">α Controller</text>
+  <rect x="690" y="0" width="14" height="12" rx="3" fill="#111"    stroke="#555"     stroke-width="1.2" stroke-dasharray="4 2"/><text class="lbl" x="708" y="10">TD Target</text>
+</g>
+
+<text style="font-size:9px;fill:#888580;opacity:.4;text-anchor:end" x="1040" y="500">meetdoshi.me</text>
+</svg>
+</div>
+
+<div id="tp" style="position:fixed;display:none;background:#141310;border:1px solid #2a2926;border-radius:8px;padding:10px 14px;font-size:12px;color:#b8b4aa;max-width:240px;pointer-events:none;line-height:1.6;z-index:200;white-space:pre-line"></div>
+<script>
+let dark=true;
+function toggleTheme(){dark=!dark;document.body.className=dark?'':'light';document.getElementById('toggle').textContent=dark?'☀️':'🌙';}
+const tp=document.getElementById('tp');
+document.querySelectorAll('[data-tip]').forEach(el=>{
+  el.style.cursor='pointer';
+  el.addEventListener('mousemove',e=>{
+    tp.style.display='block';tp.textContent=el.dataset.tip;
+    let x=e.clientX+14,y=e.clientY+14;
+    if(x+260>window.innerWidth)x=e.clientX-270;
+    if(y+130>window.innerHeight)y=e.clientY-140;
+    tp.style.left=x+'px';tp.style.top=y+'px';
+  });
+  el.addEventListener('mouseleave',()=>tp.style.display='none');
+});
+</script>
+
+<script>
+(function(){
+  function updateAll(){
+    var svg = document.querySelector('svg');
+
+    // Scale legend proportionally to SVG shrinkage
+    if(svg && svg.viewBox && svg.viewBox.baseVal.width > 0){
+      var vbW = svg.viewBox.baseVal.width;
+      var renderedW = svg.getBoundingClientRect().width;
+      if(renderedW > 0){
+        var scale = Math.min(1, renderedW / vbW);
+        var lgd = document.querySelector('.lgd') || svg.nextElementSibling;
+        if(lgd){
+          lgd.style.fontSize = Math.max(8, 11 * scale).toFixed(1) + 'px';
+          lgd.style.gap      = Math.max(6, 14 * scale).toFixed(1) + 'px';
+        }
+      }
+    }
+
+    // body.scrollHeight shrinks correctly on resize
+    // documentElement.scrollHeight does NOT (it fills iframe viewport) — never use it
+    window.parent.postMessage({type:'iframeResize', h: document.body.scrollHeight + 4}, '*');
+  }
+
+  window.addEventListener('load', function(){ setTimeout(updateAll, 150); });
+  if(window.ResizeObserver){
+    new ResizeObserver(updateAll).observe(document.documentElement);
+  }
+})();
+</script>
+
+</body>
+</html>
