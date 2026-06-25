@@ -202,7 +202,7 @@ const watermarkPlugin={
     const ctx=chart.ctx;
     ctx.save();
     ctx.font='bold 13px Arial';
-    ctx.fillStyle=dark?'rgba(255,255,255,0.055)':'rgba(0,0,0,0.04)';
+    ctx.fillStyle=dark?'rgba(255,255,255,0.15)':'rgba(0,0,0,0.28)';
     ctx.rotate(-Math.PI/9);
     const w=chart.width,h=chart.height;
     for(let x=-h;x<w+h;x+=170){
@@ -336,8 +336,11 @@ function toggleTheme(){
   dark=!dark;
   document.body.className=dark?'':'light';
   document.getElementById('toggle').textContent=dark?'☀️':'🌙';
-  // Charts auto-update on next render; force redraw via resize
-  window.dispatchEvent(new Event('resize'));
+  // // Charts auto-update on next render; force redraw via resize
+  // window.dispatchEvent(new Event('resize'));
+  
+  // Force every chart to fully redraw — triggers afterDraw on all of them
+  Object.values(Chart.instances).forEach(c => c.update());
 }
 </script>
 
